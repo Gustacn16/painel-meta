@@ -109,8 +109,9 @@ details[open] > summary .caret { transform: rotate(90deg); }
 .tree-scroll { overflow-x: auto; }
 .tree-inner { min-width: 860px; }
 
-.profile { display: flex; gap: 14px; align-items: center; }
-.avatar { width: 56px; height: 56px; border-radius: 50%; background: #e6e9ee; object-fit: cover; display: grid; place-items: center; font-weight: 700; color: var(--text-2); }
+.profile { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.profile-stats { display: flex; gap: 28px; text-align: right; }
+.avatar { flex-shrink: 0; width: 56px; height: 56px; border-radius: 50%; background: #e6e9ee; object-fit: cover; display: grid; place-items: center; font-weight: 700; color: var(--text-2); }
 
 .posts { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .post { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
@@ -137,4 +138,8 @@ details[open] > summary .caret { transform: rotate(90deg); }
 @media (max-width: 640px) {
   .shell, .topbar-inner { padding-left: 14px; padding-right: 14px; }
   .two { grid-template-columns: 1fr; }
+  .profile .spacer { display: none; }
+  .profile-stats { width: 100%; justify-content: space-between; text-align: left; gap: 12px; }
+  .topbar-inner { gap: 12px; }
+  label[for="period"] { display: none; }
 }

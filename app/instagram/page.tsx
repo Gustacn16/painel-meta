@@ -46,7 +46,7 @@ export default async function InstagramPage({ searchParams }: { searchParams: Pr
           <div className="muted">{p.name}</div>
         </div>
         <div className="spacer" />
-        <div style={{ display: "flex", gap: 28, textAlign: "right" }}>
+        <div className="profile-stats">
           <div><div className="muted small">Seguidores</div><div style={{ fontSize: 20, fontWeight: 650 }}>{fmt.int(p.followers)}</div></div>
           <div><div className="muted small">Seguindo</div><div style={{ fontSize: 20, fontWeight: 650 }}>{fmt.int(p.follows)}</div></div>
           <div><div className="muted small">Publicações (total)</div><div style={{ fontSize: 20, fontWeight: 650 }}>{fmt.int(p.mediaCount)}</div></div>
