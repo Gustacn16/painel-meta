@@ -2,14 +2,16 @@ import { NextResponse, type NextRequest } from "next/server";
 
 /** Proteção simples por senha (Basic Auth). Defina DASHBOARD_PASSWORD na Vercel. */
 export function middleware(req: NextRequest) {
-  const password = process.env.DASHBOARD_PASSWORD;
+  const password = (process.env.DASHBOARD_PASSWORD || "").trim();
   if (!password) return NextResponse.next(); // sem senha configurada (uso local)
 
   const header = req.headers.get("authorization") || "";
   const [scheme, encoded] = header.split(" ");
   if (scheme === "Basic" && encoded) {
-    const decoded = atob(encoded);
-    const pass = decoded.slice(decoded.indexOf(":") + 1);
+    // Decodifica como UTF-8 para aceitar senhas com acento (atob sozinho quebra "ê", "ç" etc.)
+    const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+    const decoded = new TextDecoder().decode(bytes);
+    const pass = decoded.slice(decoded.indexOf(":") + 1).trim();
     if (pass === password) return NextResponse.next();
   }
   return new NextResponse("Acesso restrito", {
