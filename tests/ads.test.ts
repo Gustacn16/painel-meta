@@ -1,0 +1,170 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildTree,
+  emptyMetrics,
+  finishRates,
+  leadsFrom,
+  metricsFromInsight,
+  profileVisitsFrom,
+  sumMetrics,
+} from "../lib/meta/ads";
+import type { AdMetrics, AdRow } from "../lib/types";
+
+test("leadsFrom: usa só o agregado `lead` quando presente (sem contar duas vezes)", () => {
+  const actions = [
+    { action_type: "lead", value: "10" },
+    { action_type: "onsite_conversion.lead_grouped", value: "6" },
+    { action_type: "offsite_conversion.fb_pixel_lead", value: "4" },
+    { action_type: "onsite_web_lead", value: "4" },
+  ];
+  assert.equal(leadsFrom(actions), 10);
+});
+
+test("leadsFrom: sem agregado soma formulário + pixel", () => {
+  assert.equal(
+    leadsFrom([
+      { action_type: "onsite_conversion.lead_grouped", value: "6" },
+      { action_type: "offsite_conversion.fb_pixel_lead", value: "4" },
+    ]),
+    10,
+  );
+});
+
+test("leadsFrom: onsite_web_lead não soma junto com o lead do pixel", () => {
+  assert.equal(
+    leadsFrom([
+      { action_type: "offsite_conversion.fb_pixel_lead", value: "4" },
+      { action_type: "onsite_web_lead", value: "4" },
+    ]),
+    4,
+  );
+  assert.equal(leadsFrom([{ action_type: "onsite_web_lead", value: "3" }]), 3);
+});
+
+test("leadsFrom: vazio, indefinido e valores inválidos", () => {
+  assert.equal(leadsFrom(undefined), 0);
+  assert.equal(leadsFrom([]), 0);
+  assert.equal(leadsFrom([{ action_type: "link_click", value: "50" }]), 0);
+  assert.equal(leadsFrom([{ action_type: "lead", value: "abc" }]), 0);
+});
+
+test("profileVisitsFrom: pega o maior entre nomes duplicados em vez de somar", () => {
+  assert.equal(
+    profileVisitsFrom([
+      { action_type: "ig_profile_visit", value: "7" },
+      { action_type: "onsite_conversion.ig_profile_visit", value: "7" },
+      { action_type: "link_click", value: "99" },
+    ]),
+    7,
+  );
+  assert.equal(profileVisitsFrom(undefined), 0);
+});
+
+test("metricsFromInsight: converte strings da API e calcula CPL", () => {
+  const m = metricsFromInsight({
+    spend: "150.50",
+    impressions: "10000",
+    reach: "4000",
+    frequency: "2.5",
+    clicks: "200",
+    inline_link_clicks: "120",
+    ctr: "2",
+    cpc: "0.7525",
+    cpm: "15.05",
+    actions: [
+      { action_type: "lead", value: "5" },
+      { action_type: "onsite_conversion.messaging_conversation_started_7d", value: "3" },
+      { action_type: "ig_profile_visit", value: "9" },
+    ],
+  });
+  assert.equal(m.spend, 150.5);
+  assert.equal(m.impressions, 10000);
+  assert.equal(m.reach, 4000);
+  assert.equal(m.frequency, 2.5);
+  assert.equal(m.clicks, 200);
+  assert.equal(m.linkClicks, 120);
+  assert.equal(m.ctr, 2);
+  assert.equal(m.leads, 5);
+  assert.equal(m.cpl, 30.1);
+  assert.equal(m.conversations, 3);
+  assert.equal(m.profileVisits, 9);
+});
+
+test("metricsFromInsight: linha sem ações nem campos vira zeros", () => {
+  assert.deepEqual(metricsFromInsight({}), emptyMetrics());
+});
+
+function metrics(p: Partial<AdMetrics>): AdMetrics {
+  return { ...emptyMetrics(), ...p };
+}
+
+test("sumMetrics: soma contagens e recalcula as taxas", () => {
+  const t = sumMetrics([
+    metrics({ spend: 100, impressions: 10000, reach: 5000, clicks: 100, linkClicks: 50, leads: 4, conversations: 1, profileVisits: 2, ctr: 99 }),
+    metrics({ spend: 50, impressions: 5000, reach: 2500, clicks: 50, linkClicks: 25, leads: 1, conversations: 2, profileVisits: 3 }),
+  ]);
+  assert.equal(t.spend, 150);
+  assert.equal(t.impressions, 15000);
+  assert.equal(t.reach, 7500);
+  assert.equal(t.clicks, 150);
+  assert.equal(t.linkClicks, 75);
+  assert.equal(t.leads, 5);
+  assert.equal(t.conversations, 3);
+  assert.equal(t.profileVisits, 5);
+  assert.equal(t.ctr, 1); // 150 / 15000 * 100
+  assert.equal(t.cpc, 1);
+  assert.equal(t.cpm, 10);
+  assert.equal(t.cpl, 30);
+  assert.equal(t.frequency, 2);
+});
+
+test("finishRates: sem divisão por zero", () => {
+  const t = finishRates(emptyMetrics());
+  assert.equal(t.ctr, 0);
+  assert.equal(t.cpc, 0);
+  assert.equal(t.cpm, 0);
+  assert.equal(t.cpl, 0);
+  assert.equal(t.frequency, 0);
+  assert.deepEqual(sumMetrics([]), emptyMetrics());
+});
+
+function ad(id: string, campaignId: string, adsetId: string, spend: number, leads = 0): AdRow {
+  return {
+    id,
+    name: `Anúncio ${id}`,
+    status: "ACTIVE",
+    campaignId,
+    campaignName: `Campanha ${campaignId}`,
+    adsetId,
+    adsetName: `Conjunto ${adsetId}`,
+    thumbnail: null,
+    metrics: metrics({ spend, leads, impressions: spend * 100, clicks: spend }),
+  };
+}
+
+test("buildTree: agrupa campanha › conjunto › anúncio, soma e ordena por investimento", () => {
+  const tree = buildTree(
+    [ad("a1", "c1", "s1", 10, 1), ad("a2", "c1", "s1", 30, 2), ad("a3", "c1", "s2", 5), ad("a4", "c2", "s3", 100, 4)],
+    { s1: { effective_status: "ACTIVE" }, s2: { effective_status: "PAUSED" } },
+    { c1: { effective_status: "ACTIVE", objective: "OUTCOME_LEADS" } },
+  );
+  assert.deepEqual(tree.map((c) => c.id), ["c2", "c1"]);
+  const c1 = tree[1];
+  assert.equal(c1.objective, "OUTCOME_LEADS");
+  assert.equal(c1.status, "ACTIVE");
+  assert.equal(c1.metrics.spend, 45);
+  assert.equal(c1.metrics.leads, 3);
+  assert.equal(c1.metrics.cpl, 15);
+  assert.deepEqual(c1.adsets.map((s) => s.id), ["s1", "s2"]);
+  assert.equal(c1.adsets[1].status, "PAUSED");
+  assert.deepEqual(c1.adsets[0].ads.map((a) => a.id), ["a2", "a1"]);
+  // Sem info de conjunto/campanha: status/objetivo vazios, sem quebrar.
+  assert.equal(tree[0].status, "");
+  assert.equal(tree[0].objective, "");
+  assert.equal(tree[0].adsets[0].status, "");
+});
+
+test("buildTree: lista vazia", () => {
+  assert.deepEqual(buildTree([]), []);
+});
