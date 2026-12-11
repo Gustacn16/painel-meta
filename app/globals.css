@@ -143,3 +143,6 @@ details[open] > summary .caret { transform: rotate(90deg); }
   .topbar-inner { gap: 12px; }
   label[for="period"] { display: none; }
 }
+
+.skeleton { background: linear-gradient(90deg, #f0f2f5 25%, #e6e9ee 50%, #f0f2f5 75%); background-size: 200% 100%; animation: shimmer 1.4s infinite; }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }

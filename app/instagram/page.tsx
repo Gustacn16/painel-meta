@@ -6,6 +6,7 @@ import { HBarChart, TrendChart } from "@/components/charts";
 import { PostsGrid } from "@/components/PostsGrid";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60; // segundos: a coleta na Meta pode demorar
 
 export default async function InstagramPage({ searchParams }: { searchParams: Promise<{ period?: string }> }) {
   const { period: key } = await searchParams;
