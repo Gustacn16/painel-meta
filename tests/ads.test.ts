@@ -216,3 +216,15 @@ test("applyMetaResults: usa visitas ao perfil da Meta quando as ações não tra
   assert.equal(totals.profileVisits, 200);
   assert.equal((camp as any).metaResult.label, "Visitas ao perfil do Instagram");
 });
+
+test("verdictFor: compara anúncio novo com a média da conta", async () => {
+  const { verdictFor } = await import("../lib/meta/testing");
+  const { emptyMetrics, finishRates } = await import("../lib/meta/ads");
+  const base = finishRates({ ...emptyMetrics(), spend: 1000, impressions: 100000, clicks: 1500, conversations: 100 }); // cpr 10, ctr 1,5%
+  const mk = (p: object) => finishRates({ ...emptyMetrics(), ...p });
+  assert.equal(verdictFor(mk({ spend: 10, impressions: 500, clicks: 10 }), base).verdict, "poucos_dados");
+  assert.equal(verdictFor(mk({ spend: 70, impressions: 5000, clicks: 50, conversations: 10 }), base).verdict, "melhor"); // cpr 7
+  assert.equal(verdictFor(mk({ spend: 150, impressions: 5000, clicks: 50, conversations: 10 }), base).verdict, "pior"); // cpr 15
+  assert.equal(verdictFor(mk({ spend: 100, impressions: 5000, clicks: 76, conversations: 10 }), base).verdict, "na_media");
+  assert.equal(verdictFor(mk({ spend: 40, impressions: 4000, clicks: 100 }), base).verdict, "melhor"); // sem resultado, CTR 2,5%
+});

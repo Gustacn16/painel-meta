@@ -156,3 +156,22 @@ export type IgReport = {
   stories: IgStory[];
   warnings: string[];
 };
+
+export type TestVerdict = "melhor" | "pior" | "na_media" | "poucos_dados";
+
+export type TestAd = AdRow & {
+  createdTime: string;
+  hoursLive: number;
+  metaResult?: MetaResult;
+  verdict: TestVerdict;
+  verdictReason: string;
+};
+
+export type TestAdsReport = {
+  demo: boolean;
+  hours: number;
+  /** Média da conta nos últimos 7 dias, para comparar os testes */
+  baseline: AdMetrics;
+  ads: TestAd[];
+  warnings: string[];
+};

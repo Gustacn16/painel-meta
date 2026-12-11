@@ -44,7 +44,7 @@ const FOLLOW_EXCLUDE = /unfollow/;
 
 export type Action = { action_type: string; value: string | number };
 
-const INSIGHT_FIELDS = [
+export const INSIGHT_FIELDS = [
   "spend",
   "impressions",
   "reach",
@@ -172,13 +172,13 @@ function timeRange(since: string, until: string) {
  * sem ele a API usa 7 dias clique / 1 dia visualização para tudo e os leads podem não bater.
  * VERIFICAR: confirmar que leads/CPL batem com o Gerenciador com esse parâmetro ligado.
  */
-const COMMON_INSIGHT_PARAMS = { use_unified_attribution_setting: true } as const;
+export const COMMON_INSIGHT_PARAMS = { use_unified_attribution_setting: true } as const;
 
 /** Campos de detalhe por anúncio. Miniatura em 400x400 via parâmetros na expansão de campo. */
 // VERIFICAR: a sintaxe `creative.thumbnail_width(400).thumbnail_height(400){...}` é aceita
 // na prática, mas a documentação só mostra thumbnail_width/height como parâmetros de
 // GET /{creative-id}. Se a miniatura vier 64x64, buscar o criativo direto com esses parâmetros.
-const AD_DETAIL_FIELDS = "effective_status,creative.thumbnail_width(400).thumbnail_height(400){thumbnail_url,image_url}";
+export const AD_DETAIL_FIELDS = "effective_status,creative.thumbnail_width(400).thumbnail_height(400){thumbnail_url,image_url}";
 
 export async function fetchAdsReport(period: Period): Promise<AdsReport> {
   const { adAccount } = metaConfig();

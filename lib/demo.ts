@@ -3,6 +3,7 @@
  * A tela mostra um aviso "Dados de exemplo" sempre que isso acontece.
  */
 import { buildTree, finishRates, emptyMetrics } from "./meta/ads";
+import { verdictFor } from "./meta/testing";
 import { eachDay, last12Months } from "./period";
 import type { AdMetrics, AdRow, AdsReport, IgPost, IgPostType, IgReport, IgStory, Period } from "./types";
 
@@ -179,4 +180,40 @@ export function demoIg(period: Period): IgReport {
     stories,
     warnings: [],
   };
+}
+
+export function demoTestAds(hours: number): import("./types").TestAdsReport {
+  const r = rng(99);
+  const base = demoAds({ key: "7d", label: "", since: "2026-01-01", until: "2026-01-07" });
+  const baseline = base.totals;
+  const now = Date.now();
+  const ads = base.ads.slice(0, 7).map((a, i) => {
+    const hoursLive = Math.min(hours, 4 + i * 9 + r() * 6);
+    const f = hoursLive / 24 / 7 * (0.5 + r());
+    const m = finishRates({
+      ...emptyMetrics(),
+      spend: a.metrics.spend * f,
+      impressions: Math.round(a.metrics.impressions * f),
+      reach: Math.round(a.metrics.reach * f),
+      clicks: Math.round(a.metrics.clicks * f * (0.6 + r() * 0.9)),
+      linkClicks: Math.round(a.metrics.linkClicks * f),
+      leads: Math.round(a.metrics.leads * f * (0.5 + r())),
+      conversations: Math.round(a.metrics.conversations * f * (0.5 + r())),
+      profileVisits: Math.round(a.metrics.profileVisits * f),
+      follows: Math.round(a.metrics.follows * f),
+    });
+    const v = verdictFor(m, baseline);
+    return {
+      ...a,
+      id: `t${i}`,
+      name: a.name.replace(/v\d/, `teste ${i + 1}`),
+      status: "ACTIVE",
+      metrics: m,
+      createdTime: new Date(now - hoursLive * 3600000).toISOString(),
+      hoursLive,
+      verdict: v.verdict,
+      verdictReason: v.reason,
+    };
+  });
+  return { demo: true, hours, baseline, ads, warnings: [] };
 }

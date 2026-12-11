@@ -5,6 +5,7 @@ import { Kpi, PageHead, Section, StatusBanners } from "@/components/ui";
 import { ColumnChart, TrendChart } from "@/components/charts";
 import { AdsRanking } from "@/components/AdsRanking";
 import { CampaignTree } from "@/components/CampaignTree";
+import { AdsSubNav } from "@/components/AdsSubNav";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60; // segundos: a coleta na Meta pode demorar
@@ -26,6 +27,7 @@ export default async function AdsPage({ searchParams }: { searchParams: Promise<
   return (
     <>
       <PageHead title="Meta Ads" period={period} />
+      <AdsSubNav />
       <StatusBanners demo={data.demo} error={error} warnings={data.warnings} />
 
       <Section title="Resumo do período">
