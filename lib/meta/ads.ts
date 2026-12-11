@@ -1,18 +1,40 @@
-import { graph, graphAll, metaConfig, chunk, MetaApiError } from "./client";
+import { graph, graphAll, metaConfig, chunk, errorMessage } from "./client";
 import { last12Months } from "../period";
 import type { AdMetrics, AdRow, AdsReport, CampaignNode, DayPoint, MonthPoint, Period } from "../types";
 
 /**
- * Tipos de ação que contam como lead. Se a conta usar "lead" agregado, ele tem prioridade
- * (já soma formulário instantâneo + pixel); senão, somamos as fontes específicas.
+ * O que conta como lead.
+ *
+ * `lead` é o tipo agregado ("Leads" no Gerenciador de Anúncios): já inclui formulário
+ * instantâneo (onsite_conversion.lead_grouped) e pixel/API de conversões
+ * (offsite_conversion.fb_pixel_lead). Se ele vier, usamos só ele — somar as partes junto
+ * contaria o mesmo lead duas vezes.
+ *
+ * Sem o agregado, somamos: formulário instantâneo + pixel. `onsite_web_lead` é outro nome
+ * para o lead do site já registrado pelo pixel, então só entra se o do pixel não vier.
+ *
+ * VERIFICAR: com dados reais, conferir se `lead` sempre bate com a coluna "Leads" do
+ * Gerenciador e se `onsite_web_lead` de fato duplica `offsite_conversion.fb_pixel_lead`.
  */
 const LEAD_AGGREGATE = "lead";
-const LEAD_PARTS = ["onsite_conversion.lead_grouped", "offsite_conversion.fb_pixel_lead", "onsite_web_lead"];
+const LEAD_ONSITE = "onsite_conversion.lead_grouped";
+const LEAD_PIXEL = "offsite_conversion.fb_pixel_lead";
+const LEAD_PIXEL_ALT = "onsite_web_lead";
+
+/** Conversas por mensagem iniciadas (janela de 7 dias, igual ao Gerenciador). */
 const CONVERSATION_ACTION = "onsite_conversion.messaging_conversation_started_7d";
-/** Visitas ao perfil do Instagram vindas de anúncios (o nome da ação varia; casamos por trecho). */
+
+/**
+ * Visitas ao perfil do Instagram vindas de anúncios. O nome do tipo de ação não é
+ * padronizado entre contas/objetivos; casamos por trecho e usamos o MAIOR valor entre os
+ * tipos encontrados (em vez de somar), porque a Meta às vezes devolve o mesmo evento com
+ * dois nomes (ex.: com e sem prefixo `onsite_conversion.`).
+ * VERIFICAR: confirmar com dados reais qual action_type aparece na conta (ex.:
+ * `ig_profile_visit`, `onsite_conversion.ig_profile_visit`, `profile_visit`).
+ */
 const PROFILE_VISIT_MATCH = /profile_visit/;
 
-type Action = { action_type: string; value: string };
+export type Action = { action_type: string; value: string | number };
 
 const INSIGHT_FIELDS = [
   "spend",
@@ -27,25 +49,36 @@ const INSIGHT_FIELDS = [
   "actions",
 ].join(",");
 
-function num(v: unknown): number {
+export function num(v: unknown): number {
   const n = typeof v === "string" ? parseFloat(v) : typeof v === "number" ? v : 0;
   return isFinite(n) ? n : 0;
 }
 
-function actionValue(actions: Action[] | undefined, type: string): number {
-  return num(actions?.find((a) => a.action_type === type)?.value);
+function findAction(actions: Action[] | undefined, type: string): Action | undefined {
+  return actions?.find((a) => a.action_type === type);
 }
 
-function leadsFrom(actions: Action[] | undefined): number {
-  if (!actions) return 0;
-  const agg = actions.find((a) => a.action_type === LEAD_AGGREGATE);
+export function actionValue(actions: Action[] | undefined, type: string): number {
+  return num(findAction(actions, type)?.value);
+}
+
+export function leadsFrom(actions: Action[] | undefined): number {
+  if (!actions?.length) return 0;
+  const agg = findAction(actions, LEAD_AGGREGATE);
   if (agg) return num(agg.value);
-  return LEAD_PARTS.reduce((s, t) => s + actionValue(actions, t), 0);
+  const pixel = findAction(actions, LEAD_PIXEL) ?? findAction(actions, LEAD_PIXEL_ALT);
+  return actionValue(actions, LEAD_ONSITE) + num(pixel?.value);
 }
 
-function profileVisitsFrom(actions: Action[] | undefined): number {
-  if (!actions) return 0;
-  return actions.filter((a) => PROFILE_VISIT_MATCH.test(a.action_type)).reduce((s, a) => s + num(a.value), 0);
+export function conversationsFrom(actions: Action[] | undefined): number {
+  return actionValue(actions, CONVERSATION_ACTION);
+}
+
+export function profileVisitsFrom(actions: Action[] | undefined): number {
+  if (!actions?.length) return 0;
+  return actions
+    .filter((a) => PROFILE_VISIT_MATCH.test(a.action_type))
+    .reduce((max, a) => Math.max(max, num(a.value)), 0);
 }
 
 export function emptyMetrics(): AdMetrics {
@@ -67,7 +100,7 @@ export function metricsFromInsight(row: any): AdMetrics {
     cpm: num(row.cpm),
     leads: leadsFrom(row.actions),
     cpl: 0,
-    conversations: actionValue(row.actions, CONVERSATION_ACTION),
+    conversations: conversationsFrom(row.actions),
     profileVisits: profileVisitsFrom(row.actions),
     frequency: num(row.frequency),
   };
@@ -104,32 +137,70 @@ function timeRange(since: string, until: string) {
   return JSON.stringify({ since, until });
 }
 
+/**
+ * Parâmetros comuns de insights. `use_unified_attribution_setting=true` faz a API usar a
+ * janela de atribuição configurada em cada conjunto (a mesma do Gerenciador de Anúncios);
+ * sem ele a API usa 7 dias clique / 1 dia visualização para tudo e os leads podem não bater.
+ * VERIFICAR: confirmar que leads/CPL batem com o Gerenciador com esse parâmetro ligado.
+ */
+const COMMON_INSIGHT_PARAMS = { use_unified_attribution_setting: true } as const;
+
+/** Campos de detalhe por anúncio. Miniatura em 400x400 via parâmetros na expansão de campo. */
+// VERIFICAR: a sintaxe `creative.thumbnail_width(400).thumbnail_height(400){...}` é aceita
+// na prática, mas a documentação só mostra thumbnail_width/height como parâmetros de
+// GET /{creative-id}. Se a miniatura vier 64x64, buscar o criativo direto com esses parâmetros.
+const AD_DETAIL_FIELDS = "effective_status,creative.thumbnail_width(400).thumbnail_height(400){thumbnail_url,image_url}";
+
 export async function fetchAdsReport(period: Period): Promise<AdsReport> {
   const { adAccount } = metaConfig();
   const warnings: string[] = [];
   const range = timeRange(period.since, period.until);
   const year = last12Months();
 
+  /** Consulta opcional: se falhar, vira aviso e a tela segue com o resto. */
+  const soft = <T,>(label: string, p: Promise<T>, fallback: T): Promise<T> =>
+    p.catch((e) => {
+      warnings.push(`${label} indisponível: ${errorMessage(e)}`);
+      return fallback;
+    });
+
+  // Os totais são obrigatórios: se falharem (token/conta inválidos), a página mostra o erro.
   const [totalsRes, monthlyRes, dailyRes, adRows] = await Promise.all([
-    graph(`${adAccount}/insights`, { fields: INSIGHT_FIELDS, time_range: range }),
-    graph(`${adAccount}/insights`, {
-      fields: INSIGHT_FIELDS,
-      time_range: timeRange(year.since, year.until),
-      time_increment: "monthly",
-      limit: 50,
-    }),
-    graphAll(`${adAccount}/insights`, {
-      fields: "spend,actions",
-      time_range: range,
-      time_increment: 1,
-      limit: 400,
-    }),
-    graphAll(`${adAccount}/insights`, {
-      level: "ad",
-      fields: `ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,${INSIGHT_FIELDS}`,
-      time_range: range,
-      limit: 500,
-    }),
+    graph(`${adAccount}/insights`, { ...COMMON_INSIGHT_PARAMS, fields: INSIGHT_FIELDS, time_range: range }),
+    soft(
+      "Evolução mensal",
+      graph(`${adAccount}/insights`, {
+        ...COMMON_INSIGHT_PARAMS,
+        fields: INSIGHT_FIELDS,
+        time_range: timeRange(year.since, year.until),
+        time_increment: "monthly",
+        limit: 50,
+      }),
+      { data: [] } as any,
+    ),
+    soft(
+      "Evolução diária",
+      graphAll(`${adAccount}/insights`, {
+        ...COMMON_INSIGHT_PARAMS,
+        fields: "spend,actions",
+        time_range: range,
+        time_increment: 1,
+        limit: 400,
+      }),
+      [] as any[],
+    ),
+    soft(
+      "Lista de anúncios",
+      graphAll(`${adAccount}/insights`, {
+        ...COMMON_INSIGHT_PARAMS,
+        level: "ad",
+        fields: `ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,${INSIGHT_FIELDS}`,
+        time_range: range,
+        // Páginas menores evitam o erro "reduza a quantidade de dados" em contas grandes.
+        limit: 250,
+      }),
+      [] as any[],
+    ),
   ]);
 
   const totals = totalsRes.data?.[0] ? metricsFromInsight(totalsRes.data[0]) : emptyMetrics();
@@ -145,26 +216,38 @@ export async function fetchAdsReport(period: Period): Promise<AdsReport> {
     leads: leadsFrom(r.actions),
   }));
 
-  // Detalhes de anúncios, conjuntos e campanhas (status, miniatura, objetivo) — em lotes de 50 IDs.
+  // Detalhes de anúncios, conjuntos e campanhas (status, miniatura, objetivo) — em lotes de 50 IDs
+  // (máximo aceito pelo `?ids=`).
   const adIds = [...new Set(adRows.map((r: any) => r.ad_id as string))];
   const adsetIds = [...new Set(adRows.map((r: any) => r.adset_id as string))];
   const campaignIds = [...new Set(adRows.map((r: any) => r.campaign_id as string))];
 
   const fetchByIds = async (ids: string[], fields: string) => {
     const out: Record<string, any> = {};
+    let failed = 0;
+    let lastError = "";
     for (const group of chunk(ids, 50)) {
       try {
-        const res = await graph("", { ids: group.join(","), fields });
-        Object.assign(out, res);
+        Object.assign(out, await graph("", { ids: group.join(","), fields }));
       } catch (e) {
-        warnings.push(`Não foi possível carregar alguns detalhes: ${(e as MetaApiError).message}`);
+        // Um único ID apagado/sem acesso derruba o lote inteiro; tenta um a um.
+        lastError = errorMessage(e);
+        for (const id of group) {
+          try {
+            out[id] = await graph(id, { fields });
+          } catch (e2) {
+            failed++;
+            lastError = errorMessage(e2);
+          }
+        }
       }
     }
+    if (failed) warnings.push(`Não foi possível carregar detalhes de ${failed} item(ns): ${lastError}`);
     return out;
   };
 
   const [adInfo, adsetInfo, campaignInfo] = await Promise.all([
-    fetchByIds(adIds, "effective_status,creative.thumbnail_width(400).thumbnail_height(400){thumbnail_url,image_url}"),
+    fetchByIds(adIds, AD_DETAIL_FIELDS),
     fetchByIds(adsetIds, "effective_status"),
     fetchByIds(campaignIds, "effective_status,objective"),
   ]);
@@ -179,6 +262,7 @@ export async function fetchAdsReport(period: Period): Promise<AdsReport> {
       campaignName: r.campaign_name,
       adsetId: r.adset_id,
       adsetName: r.adset_name,
+      // image_url só existe em criativos de imagem; vídeo/catálogo ficam com thumbnail_url.
       thumbnail: info.creative?.image_url || info.creative?.thumbnail_url || null,
       metrics: metricsFromInsight(r),
     };
