@@ -24,6 +24,7 @@ export function TopBar() {
           </Link>
         </nav>
         <div className="spacer" />
+        <Link className="small muted" href="/diagnostico" style={{ textDecoration: "none" }}>Diagnóstico</Link>
         <label className="small muted" htmlFor="period">Período</label>
         <select
           id="period"

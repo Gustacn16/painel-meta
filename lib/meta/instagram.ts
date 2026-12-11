@@ -1,4 +1,4 @@
-import { graph, graphAll, metaConfig, pool, errorMessage } from "./client";
+import { graph, graphAll, metaConfig, pool, errorMessage, MetaApiError } from "./client";
 import { chunkRange, eachDay } from "../period";
 import type { IgPost, IgPostType, IgReport, IgStory, IgTotals, Period } from "../types";
 
@@ -110,7 +110,7 @@ export function followsFromBreakdown(res: any): number {
 }
 
 /** Seguidores ganhos no período (follows_and_unfollows, separado por tipo). */
-async function newFollowers(igUser: string, period: Period, warnings: string[]): Promise<number | null> {
+export async function newFollowers(igUser: string, period: Period, warnings: string[]): Promise<number | null> {
   try {
     let sum = 0;
     for (const r of chunkRange(period.since, period.until, 30)) {
@@ -212,8 +212,76 @@ async function mediaInsights(id: string, metrics: string[]): Promise<Record<stri
   }
 }
 
-export async function fetchIgReport(period: Period): Promise<IgReport> {
-  const { igUser } = metaConfig();
+type IgCandidate = { id: string; username: string; via: string };
+
+/**
+ * Descobre a conta do Instagram ligada ao token, quando META_IG_USER_ID não foi cadastrado.
+ * Tenta, em ordem:
+ *  1. Páginas do Facebook que o token acessa (instagram_business_account de cada uma);
+ *  2. contas do Instagram conectadas à conta de anúncios (connected_instagram_accounts);
+ *  3. contas do Instagram do Gerenciador de Negócios (owned_instagram_accounts).
+ * VERIFICAR: os caminhos 2 e 3 dependem das permissões do token; a página /diagnostico
+ * mostra qual deles funcionou.
+ */
+export async function findIgCandidates(): Promise<{ found: IgCandidate[]; tried: string[] }> {
+  const tried: string[] = [];
+  const found: IgCandidate[] = [];
+  const add = (id: unknown, username: unknown, via: string) => {
+    const sid = String(id || "");
+    if (sid && !found.some((f) => f.id === sid)) found.push({ id: sid, username: String(username || ""), via });
+  };
+
+  try {
+    const res = await graph("me/accounts", { fields: "name,instagram_business_account{id,username}", limit: 100 });
+    for (const p of res.data || []) add(p.instagram_business_account?.id, p.instagram_business_account?.username, `Página "${p.name}"`);
+    tried.push(`Páginas do Facebook: ${(res.data || []).length} página(s)`);
+  } catch (e) {
+    tried.push(`Páginas do Facebook: ${errorMessage(e)}`);
+  }
+
+  const { adAccount } = metaConfig();
+  if (!found.length && adAccount) {
+    try {
+      const res = await graph(`${adAccount}/connected_instagram_accounts`, { fields: "id,username", limit: 100 });
+      for (const a of res.data || []) add(a.id, a.username, "conta de anúncios");
+      tried.push(`Conta de anúncios: ${(res.data || []).length} conta(s) do Instagram`);
+    } catch (e) {
+      tried.push(`Conta de anúncios: ${errorMessage(e)}`);
+    }
+  }
+
+  if (!found.length) {
+    try {
+      const res = await graph("me/businesses", { fields: "name,owned_instagram_accounts{id,username}", limit: 50 });
+      for (const b of res.data || [])
+        for (const a of b.owned_instagram_accounts?.data || []) add(a.id, a.username, `negócio "${b.name}"`);
+      tried.push(`Gerenciador de Negócios: ${(res.data || []).length} negócio(s)`);
+    } catch (e) {
+      tried.push(`Gerenciador de Negócios: ${errorMessage(e)}`);
+    }
+  }
+  return { found, tried };
+}
+
+export async function discoverIgUser(): Promise<{ id: string; warning?: string }> {
+  const { found, tried } = await findIgCandidates();
+  if (found.length === 0) {
+    throw new MetaApiError(
+      `Nenhuma conta do Instagram encontrada para este token (${tried.join("; ")}). ` +
+        "Confira se a Página do Facebook com o Instagram vinculado foi adicionada como ativo do usuário do sistema, " +
+        "ou cadastre META_IG_USER_ID na Vercel. Detalhes em /diagnostico.",
+    );
+  }
+  if (found.length === 1) return { id: found[0].id };
+  const list = found.map((f) => `@${f.username} (ID ${f.id})`).join(", ");
+  return {
+    id: found[0].id,
+    warning: `O token acessa ${found.length} contas do Instagram: ${list}. Mostrando @${found[0].username}. Para escolher outra, cadastre META_IG_USER_ID na Vercel com o ID desejado.`,
+  };
+}
+
+export async function fetchIgReport(period: Period, igUserOverride?: string): Promise<IgReport> {
+  const igUser = igUserOverride || metaConfig().igUser;
   const warnings: string[] = [];
 
   // Perfil é obrigatório: se falhar (token/ID inválidos), a página mostra o erro.

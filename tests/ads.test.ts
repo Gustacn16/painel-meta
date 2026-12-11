@@ -168,3 +168,51 @@ test("buildTree: agrupa campanha › conjunto › anúncio, soma e ordena por in
 test("buildTree: lista vazia", () => {
   assert.deepEqual(buildTree([]), []);
 });
+
+test("deriveCosts: resultados = leads + conversas e custos por tipo", async () => {
+  const { deriveCosts, emptyMetrics } = await import("../lib/meta/ads");
+  const m = deriveCosts({ ...emptyMetrics(), spend: 2255.54, leads: 0, conversations: 175 });
+  assert.equal(m.results, 175);
+  assert.equal(m.cpl, 0);
+  assert.ok(Math.abs(m.cpConv - 12.8888) < 0.001);
+  assert.ok(Math.abs(m.cpr - 12.8888) < 0.001);
+  const n = deriveCosts({ ...emptyMetrics(), spend: 300, leads: 10, conversations: 20 });
+  assert.equal(n.results, 30);
+  assert.equal(n.cpr, 10);
+  assert.equal(n.cpl, 30);
+  assert.equal(n.cpConv, 15);
+});
+
+test("followsFrom: conta seguidores e ignora unfollow", async () => {
+  const { followsFrom } = await import("../lib/meta/ads");
+  assert.equal(followsFrom([{ action_type: "onsite_conversion.ig_follow", value: "12" }, { action_type: "ig_unfollow", value: "3" }]), 12);
+  assert.equal(followsFrom([{ action_type: "link_click", value: "5" }]), 0);
+});
+
+test("metaResultFrom: lê a coluna Resultados da Meta", async () => {
+  const { metaResultFrom } = await import("../lib/meta/ads");
+  const r = metaResultFrom({
+    spend: "100",
+    results: [{ indicator: "actions:onsite_conversion.messaging_conversation_started_7d", values: [{ value: "25" }] }],
+    cost_per_result: [{ indicator: "actions:onsite_conversion.messaging_conversation_started_7d", values: [{ value: "4" }] }],
+  });
+  assert.equal(r?.value, 25);
+  assert.equal(r?.cost, 4);
+  assert.equal(r?.label, "Conversas iniciadas");
+  assert.equal(metaResultFrom({ spend: "10" }), undefined);
+});
+
+test("applyMetaResults: usa visitas ao perfil da Meta quando as ações não trazem", async () => {
+  const { applyMetaResults, emptyMetrics, deriveCosts } = await import("../lib/meta/ads");
+  const camp = {
+    id: "c2", name: "Perfil", status: "ACTIVE", objective: "OUTCOME_TRAFFIC", adsets: [],
+    metrics: deriveCosts({ ...emptyMetrics(), spend: 50 }),
+  };
+  const totals = deriveCosts({ ...emptyMetrics(), spend: 150 });
+  applyMetaResults([camp as any], totals, [
+    { campaign_id: "c2", spend: "50", results: [{ indicator: "actions:ig_profile_visit", values: [{ value: "200" }] }] },
+  ]);
+  assert.equal(camp.metrics.profileVisits, 200);
+  assert.equal(totals.profileVisits, 200);
+  assert.equal((camp as any).metaResult.label, "Visitas ao perfil do Instagram");
+});

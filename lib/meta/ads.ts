@@ -1,6 +1,6 @@
 import { graph, graphAll, metaConfig, chunk, errorMessage } from "./client";
 import { last12Months } from "../period";
-import type { AdMetrics, AdRow, AdsReport, CampaignNode, DayPoint, MonthPoint, Period } from "../types";
+import type { AdMetrics, AdRow, AdsReport, CampaignNode, DayPoint, MetaResult, MonthPoint, Period } from "../types";
 
 /**
  * O que conta como lead.
@@ -32,7 +32,15 @@ const CONVERSATION_ACTION = "onsite_conversion.messaging_conversation_started_7d
  * VERIFICAR: confirmar com dados reais qual action_type aparece na conta (ex.:
  * `ig_profile_visit`, `onsite_conversion.ig_profile_visit`, `profile_visit`).
  */
-const PROFILE_VISIT_MATCH = /profile_visit/;
+const PROFILE_VISIT_MATCH = /profile_visit|profile_view|ig_profile/;
+
+/**
+ * Seguidores do Instagram ganhos pelos anúncios (ex.: campanhas de visita ao perfil).
+ * Mesmo critério: casamos por trecho e usamos o maior valor. Exclui "unfollow".
+ * VERIFICAR: confirmar o action_type real na página /diagnostico.
+ */
+const FOLLOW_MATCH = /follow/;
+const FOLLOW_EXCLUDE = /unfollow/;
 
 export type Action = { action_type: string; value: string | number };
 
@@ -74,6 +82,13 @@ export function conversationsFrom(actions: Action[] | undefined): number {
   return actionValue(actions, CONVERSATION_ACTION);
 }
 
+export function followsFrom(actions: Action[] | undefined): number {
+  if (!actions?.length) return 0;
+  return actions
+    .filter((a) => FOLLOW_MATCH.test(a.action_type) && !FOLLOW_EXCLUDE.test(a.action_type))
+    .reduce((max, a) => Math.max(max, num(a.value)), 0);
+}
+
 export function profileVisitsFrom(actions: Action[] | undefined): number {
   if (!actions?.length) return 0;
   return actions
@@ -84,7 +99,7 @@ export function profileVisitsFrom(actions: Action[] | undefined): number {
 export function emptyMetrics(): AdMetrics {
   return {
     spend: 0, impressions: 0, reach: 0, clicks: 0, linkClicks: 0, ctr: 0, cpc: 0, cpm: 0,
-    leads: 0, cpl: 0, conversations: 0, profileVisits: 0, frequency: 0,
+    leads: 0, cpl: 0, conversations: 0, cpConv: 0, results: 0, cpr: 0, profileVisits: 0, follows: 0, cpf: 0, frequency: 0,
   };
 }
 
@@ -101,11 +116,15 @@ export function metricsFromInsight(row: any): AdMetrics {
     leads: leadsFrom(row.actions),
     cpl: 0,
     conversations: conversationsFrom(row.actions),
+    cpConv: 0,
+    results: 0,
+    cpr: 0,
     profileVisits: profileVisitsFrom(row.actions),
+    follows: followsFrom(row.actions),
+    cpf: 0,
     frequency: num(row.frequency),
   };
-  m.cpl = m.leads > 0 ? m.spend / m.leads : 0;
-  return m;
+  return deriveCosts(m);
 }
 
 /** Soma métricas de vários níveis e recalcula as taxas. O alcance somado é aproximado (pessoas podem se repetir). */
@@ -120,6 +139,7 @@ export function sumMetrics(list: AdMetrics[]): AdMetrics {
     t.leads += m.leads;
     t.conversations += m.conversations;
     t.profileVisits += m.profileVisits;
+    t.follows += m.follows;
   }
   return finishRates(t);
 }
@@ -128,9 +148,18 @@ export function finishRates(t: AdMetrics): AdMetrics {
   t.ctr = t.impressions ? (t.clicks / t.impressions) * 100 : 0;
   t.cpc = t.clicks ? t.spend / t.clicks : 0;
   t.cpm = t.impressions ? (t.spend / t.impressions) * 1000 : 0;
-  t.cpl = t.leads ? t.spend / t.leads : 0;
   t.frequency = t.reach ? t.impressions / t.reach : 0;
-  return t;
+  return deriveCosts(t);
+}
+
+/** Calcula leads+conversas (resultados) e os custos por lead, por conversa e por resultado. */
+export function deriveCosts(m: AdMetrics): AdMetrics {
+  m.results = m.leads + m.conversations;
+  m.cpl = m.leads ? m.spend / m.leads : 0;
+  m.cpConv = m.conversations ? m.spend / m.conversations : 0;
+  m.cpr = m.results ? m.spend / m.results : 0;
+  m.cpf = m.follows ? m.spend / m.follows : 0;
+  return m;
 }
 
 function timeRange(since: string, until: string) {
@@ -203,18 +232,35 @@ export async function fetchAdsReport(period: Period): Promise<AdsReport> {
     ),
   ]);
 
+  // Coluna "Resultados" por campanha (como no Gerenciador). Opcional: se a conta/versão
+  // não aceitar o campo, segue sem ele.
+  const campaignResults = await graphAll(`${adAccount}/insights`, {
+    ...COMMON_INSIGHT_PARAMS,
+    level: "campaign",
+    fields: "campaign_id,spend,results,cost_per_result",
+    time_range: range,
+    limit: 250,
+  }).catch((e) => {
+    warnings.push(`Resultados por campanha (coluna "Resultados" do Gerenciador) indisponíveis: ${errorMessage(e)}`);
+    return [] as any[];
+  });
+
   const totals = totalsRes.data?.[0] ? metricsFromInsight(totalsRes.data[0]) : emptyMetrics();
 
   const monthly: MonthPoint[] = (monthlyRes.data || []).map((r: any) => {
     const m = metricsFromInsight(r);
-    return { month: String(r.date_start).slice(0, 7), spend: m.spend, leads: m.leads, cpl: m.cpl, ctr: m.ctr, clicks: m.clicks };
+    return {
+      month: String(r.date_start).slice(0, 7),
+      spend: m.spend, leads: m.leads, cpl: m.cpl, ctr: m.ctr, clicks: m.clicks,
+      conversations: m.conversations, results: m.results, cpr: m.cpr,
+    };
   });
 
-  const daily: DayPoint[] = dailyRes.map((r: any) => ({
-    date: r.date_start,
-    spend: num(r.spend),
-    leads: leadsFrom(r.actions),
-  }));
+  const daily: DayPoint[] = dailyRes.map((r: any) => {
+    const leads = leadsFrom(r.actions);
+    const conversations = conversationsFrom(r.actions);
+    return { date: r.date_start, spend: num(r.spend), leads, conversations, results: leads + conversations };
+  });
 
   // Detalhes de anúncios, conjuntos e campanhas (status, miniatura, objetivo) — em lotes de 50 IDs
   // (máximo aceito pelo `?ids=`).
@@ -269,6 +315,7 @@ export async function fetchAdsReport(period: Period): Promise<AdsReport> {
   });
 
   const campaigns = buildTree(ads, adsetInfo, campaignInfo);
+  applyMetaResults(campaigns, totals, campaignResults);
 
   return { demo: false, period, totals, monthly, daily, campaigns, ads, warnings };
 }
@@ -308,4 +355,73 @@ export function buildTree(
     c.metrics = sumMetrics(c.adsets.map((s) => s.metrics));
   }
   return [...camps.values()].sort((a, b) => b.metrics.spend - a.metrics.spend);
+}
+
+/** Nomes amigáveis para o indicador do campo `results` da Meta. */
+export function resultLabel(indicator: string): string {
+  const i = indicator.replace(/^actions:/, "");
+  if (/messaging_conversation_started/.test(i)) return "Conversas iniciadas";
+  if (/profile_visit|profile_view|ig_profile/.test(i)) return "Visitas ao perfil do Instagram";
+  if (/follow/.test(i)) return "Seguidores no Instagram";
+  if (/lead/.test(i)) return "Leads";
+  if (/landing_page_view/.test(i)) return "Visualizações da página de destino";
+  if (/link_click/.test(i)) return "Cliques no link";
+  if (/reach/.test(i)) return "Alcance";
+  if (/impressions/.test(i)) return "Impressões";
+  if (/post_engagement/.test(i)) return "Engajamento com o post";
+  if (/video_view|thruplay/.test(i)) return "Visualizações do vídeo";
+  if (/purchase/.test(i)) return "Compras";
+  return i;
+}
+
+function firstValue(x: any): number {
+  if (x == null) return 0;
+  if (Array.isArray(x.values)) return num(x.values[0]?.value);
+  return num(x.value);
+}
+
+/**
+ * Lê o campo `results` / `cost_per_result` (a coluna "Resultados" do Gerenciador).
+ * Formato: [{ indicator: "actions:...", values: [{ value: "123" }] }].
+ */
+export function metaResultFrom(row: any): MetaResult | undefined {
+  const r = Array.isArray(row?.results) ? row.results[0] : undefined;
+  if (!r?.indicator) return undefined;
+  const c = Array.isArray(row?.cost_per_result) ? row.cost_per_result[0] : undefined;
+  const value = firstValue(r);
+  const spend = num(row.spend);
+  const cost = c ? firstValue(c) : value ? spend / value : 0;
+  return { label: resultLabel(String(r.indicator)), indicator: String(r.indicator), value, cost };
+}
+
+/**
+ * Junta a coluna "Resultados" da Meta a cada campanha. Quando o resultado oficial da
+ * campanha é visita ao perfil ou seguidor e o número não veio nas ações, usa o da Meta —
+ * assim campanhas de "visitas ao perfil do Instagram" aparecem certas no painel.
+ */
+export function applyMetaResults(campaigns: CampaignNode[], totals: AdMetrics, rows: any[]): void {
+  const byId = new Map<string, MetaResult>();
+  for (const r of rows) {
+    const mr = metaResultFrom(r);
+    if (mr && r.campaign_id) byId.set(String(r.campaign_id), mr);
+  }
+  let extraVisits = 0;
+  let extraFollows = 0;
+  for (const c of campaigns) {
+    const mr = byId.get(c.id);
+    if (!mr) continue;
+    c.metaResult = mr;
+    if (/profile_visit|profile_view|ig_profile/.test(mr.indicator) && c.metrics.profileVisits === 0) {
+      c.metrics.profileVisits = mr.value;
+      extraVisits += mr.value;
+    }
+    if (/follow/.test(mr.indicator) && !/unfollow/.test(mr.indicator) && c.metrics.follows === 0) {
+      c.metrics.follows = mr.value;
+      deriveCosts(c.metrics);
+      extraFollows += mr.value;
+    }
+  }
+  totals.profileVisits += extraVisits;
+  totals.follows += extraFollows;
+  deriveCosts(totals);
 }

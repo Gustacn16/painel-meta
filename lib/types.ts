@@ -17,9 +17,22 @@ export type AdMetrics = {
   leads: number;
   cpl: number;
   conversations: number;
+  /** Custo por conversa iniciada */
+  cpConv: number;
+  /** Resultados = leads de formulário/site + conversas iniciadas */
+  results: number;
+  /** Custo por resultado */
+  cpr: number;
   profileVisits: number;
+  /** Seguidores do Instagram atribuídos aos anúncios */
+  follows: number;
+  /** Custo por seguidor (anúncios) */
+  cpf: number;
   frequency: number;
 };
+
+/** Coluna "Resultados" do Gerenciador de Anúncios, como a própria Meta calcula. */
+export type MetaResult = { label: string; indicator: string; value: number; cost: number };
 
 export type AdRow = {
   id: string;
@@ -47,6 +60,7 @@ export type CampaignNode = {
   status: string;
   objective: string;
   metrics: AdMetrics;
+  metaResult?: MetaResult;
   adsets: AdsetNode[];
 };
 
@@ -57,9 +71,12 @@ export type MonthPoint = {
   cpl: number;
   ctr: number;
   clicks: number;
+  conversations: number;
+  results: number;
+  cpr: number;
 };
 
-export type DayPoint = { date: string; spend: number; leads: number };
+export type DayPoint = { date: string; spend: number; leads: number; conversations: number; results: number };
 
 export type AdsReport = {
   demo: boolean;
@@ -69,6 +86,8 @@ export type AdsReport = {
   daily: DayPoint[];
   campaigns: CampaignNode[];
   ads: AdRow[];
+  /** Seguidores novos do perfil no período (Insights do Instagram), para o custo por seguidor geral */
+  igNewFollowers?: number | null;
   warnings: string[];
 };
 

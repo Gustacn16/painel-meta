@@ -41,10 +41,11 @@ export function demoAds(period: Period): AdsReport {
         const leads = c.objective === "OUTCOME_LEADS" ? Math.round(spend / (18 + r() * 40)) : 0;
         const conversations = c.objective === "OUTCOME_ENGAGEMENT" ? Math.round(spend / (9 + r() * 15)) : 0;
         const profileVisits = c.objective === "OUTCOME_TRAFFIC" ? Math.round(clicks * (0.6 + r() * 0.3)) : 0;
+        const follows = Math.round(profileVisits * (0.08 + r() * 0.06));
         const m: AdMetrics = finishRates({
           ...emptyMetrics(),
           spend, impressions, reach: Math.round(impressions / (1.3 + r())), clicks,
-          linkClicks: Math.round(clicks * 0.7), leads, conversations, profileVisits,
+          linkClicks: Math.round(clicks * 0.7), leads, conversations, profileVisits, follows,
         });
         const id = `demo_${ci}_${si}_${ai}`;
         ads.push({
@@ -68,7 +69,7 @@ export function demoAds(period: Period): AdsReport {
   const campaigns = buildTree(ads, adsetInfo, campaignInfo);
   const totals = finishRates(
     ads.reduce((t, a) => {
-      for (const k of ["spend", "impressions", "reach", "clicks", "linkClicks", "leads", "conversations", "profileVisits"] as const)
+      for (const k of ["spend", "impressions", "reach", "clicks", "linkClicks", "leads", "conversations", "profileVisits", "follows"] as const)
         t[k] += a.metrics[k];
       return t;
     }, emptyMetrics()),
@@ -81,16 +82,23 @@ export function demoAds(period: Period): AdsReport {
     const d = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + i, 1));
     const spend = Math.round(18000 + r() * 22000 + i * 900);
     const leads = Math.round(spend / (28 + r() * 18));
+    const conversations = Math.round(spend / (40 + r() * 30));
     const clicks = Math.round(spend * (1.4 + r()));
-    monthly.push({ month: d.toISOString().slice(0, 7), spend, leads, cpl: spend / leads, ctr: 1 + r() * 1.4, clicks });
+    const results = leads + conversations;
+    monthly.push({
+      month: d.toISOString().slice(0, 7), spend, leads, cpl: spend / leads, ctr: 1 + r() * 1.4, clicks,
+      conversations, results, cpr: spend / results,
+    });
   }
 
   const daily = eachDay(period.since, period.until).map((date) => {
     const spend = (totals.spend / days) * (0.75 + r() * 0.5);
-    return { date, spend, leads: Math.round((totals.leads / days) * (0.6 + r() * 0.8)) };
+    const leads = Math.round((totals.leads / days) * (0.6 + r() * 0.8));
+    const conversations = Math.round((totals.conversations / days) * (0.6 + r() * 0.8));
+    return { date, spend, leads, conversations, results: leads + conversations };
   });
 
-  return { demo: true, period, totals, monthly, daily, campaigns, ads, warnings: [] };
+  return { demo: true, period, totals, monthly, daily, campaigns, ads, igNewFollowers: Math.round(days * 22), warnings: [] };
 }
 
 export function demoIg(period: Period): IgReport {

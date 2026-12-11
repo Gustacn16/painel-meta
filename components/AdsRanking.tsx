@@ -5,7 +5,7 @@ import { fmt } from "@/lib/format";
 import type { AdRow } from "@/lib/types";
 import { StatusPill } from "./ui";
 
-type Key = "leads" | "cpl" | "ctr" | "spend" | "clicks" | "conversations" | "impressions" | "cpc";
+type Key = "profileVisits" | "follows" | "results" | "cpr" | "leads" | "cpl" | "ctr" | "spend" | "clicks" | "conversations" | "cpConv" | "impressions" | "cpc";
 
 const COLS: { key: Key; label: string; f: (n: number) => string; lowerIsBetter?: boolean }[] = [
   { key: "spend", label: "Investimento", f: fmt.money },
@@ -13,21 +13,28 @@ const COLS: { key: Key; label: string; f: (n: number) => string; lowerIsBetter?:
   { key: "clicks", label: "Cliques", f: fmt.int },
   { key: "ctr", label: "CTR", f: fmt.pct },
   { key: "cpc", label: "CPC", f: fmt.money, lowerIsBetter: true },
+  { key: "results", label: "Resultados", f: fmt.int },
+  { key: "cpr", label: "Custo/resultado", f: fmt.money, lowerIsBetter: true },
+  { key: "conversations", label: "Conversas", f: fmt.int },
+  { key: "cpConv", label: "Custo/conversa", f: fmt.money, lowerIsBetter: true },
   { key: "leads", label: "Leads", f: fmt.int },
   { key: "cpl", label: "CPL", f: fmt.money, lowerIsBetter: true },
-  { key: "conversations", label: "Conversas", f: fmt.int },
+  { key: "profileVisits", label: "Visitas perfil", f: fmt.int },
+  { key: "follows", label: "Seguidores", f: fmt.int },
 ];
 
 const SORTS: { key: Key; label: string }[] = [
-  { key: "leads", label: "Mais leads" },
-  { key: "cpl", label: "Menor CPL" },
+  { key: "results", label: "Mais resultados" },
+  { key: "cpr", label: "Menor custo/resultado" },
   { key: "ctr", label: "Maior CTR" },
   { key: "spend", label: "Maior investimento" },
   { key: "conversations", label: "Mais conversas" },
+  { key: "leads", label: "Mais leads" },
+  { key: "profileVisits", label: "Mais visitas ao perfil" },
 ];
 
 export function AdsRanking({ ads }: { ads: AdRow[] }) {
-  const [sort, setSort] = useState<Key>("leads");
+  const [sort, setSort] = useState<Key>("results");
   const [onlyActive, setOnlyActive] = useState(false);
 
   const rows = useMemo(() => {
@@ -97,7 +104,7 @@ export function AdsRanking({ ads }: { ads: AdRow[] }) {
                   </div>
                 </td>
                 {COLS.map((c) => (
-                  <td key={c.key}>{c.key === "cpl" && !a.metrics.leads ? "—" : c.f(a.metrics[c.key])}</td>
+                  <td key={c.key}>{c.lowerIsBetter && !a.metrics[c.key] ? "—" : c.f(a.metrics[c.key])}</td>
                 ))}
               </tr>
             ))}

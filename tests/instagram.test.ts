@@ -85,3 +85,31 @@ test("toUnix: início e fim do dia em UTC-3", () => {
   assert.equal(toUnix("2026-01-01"), Date.UTC(2026, 0, 1, 3) / 1000);
   assert.equal(toUnix("2026-01-01", true), Date.UTC(2026, 0, 2, 2, 59, 59) / 1000);
 });
+
+test("discoverIgUser: acha a conta do Instagram ligada às Páginas do token", async () => {
+  const { discoverIgUser } = await import("../lib/meta/instagram");
+  const { retryConfig } = await import("../lib/meta/client");
+  retryConfig.baseDelayMs = 0;
+  const original = globalThis.fetch;
+  const reply = (body: unknown) =>
+    (async () => new Response(JSON.stringify(body), { status: 200 })) as typeof fetch;
+  try {
+    globalThis.fetch = reply({ data: [{ name: "Página A" }, { name: "Página B", instagram_business_account: { id: "1784", username: "perfil_b" } }] });
+    assert.deepEqual(await discoverIgUser(), { id: "1784" });
+
+    globalThis.fetch = reply({
+      data: [
+        { name: "A", instagram_business_account: { id: "1", username: "a" } },
+        { name: "B", instagram_business_account: { id: "2", username: "b" } },
+      ],
+    });
+    const two = await discoverIgUser();
+    assert.equal(two.id, "1");
+    assert.match(two.warning || "", /2 contas/);
+
+    globalThis.fetch = reply({ data: [{ name: "Sem IG" }] });
+    await assert.rejects(discoverIgUser(), /Nenhuma conta do Instagram/);
+  } finally {
+    globalThis.fetch = original;
+  }
+});

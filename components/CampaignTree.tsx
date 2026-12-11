@@ -8,9 +8,9 @@ function Nums({ m }: { m: AdMetrics }) {
       <span className="n">{fmt.money(m.spend)}</span>
       <span className="n">{fmt.int(m.impressions)}</span>
       <span className="n">{fmt.pct(m.ctr)}</span>
-      <span className="n">{fmt.int(m.leads)}</span>
-      <span className="n">{m.leads ? fmt.money(m.cpl) : "—"}</span>
       <span className="n">{fmt.int(m.conversations)}</span>
+      <span className="n">{fmt.int(m.leads)}</span>
+      <span className="n">{m.results ? fmt.money(m.cpr) : "—"}</span>
     </>
   );
 }
@@ -25,9 +25,9 @@ export function CampaignTree({ campaigns }: { campaigns: CampaignNode[] }) {
           <span>Investimento</span>
           <span>Impressões</span>
           <span>CTR</span>
-          <span>Leads</span>
-          <span>CPL</span>
           <span>Conversas</span>
+          <span>Leads</span>
+          <span>Custo/resultado</span>
         </div>
         {campaigns.map((c) => (
           <details key={c.id} className="lvl1">
@@ -37,6 +37,12 @@ export function CampaignTree({ campaigns }: { campaigns: CampaignNode[] }) {
                 {c.name} <StatusPill status={c.status} />{" "}
                 {c.objective ? <span className="pill">{objectiveLabel(c.objective)}</span> : null}
                 <span className="muted small"> · {c.adsets.length} conjunto(s)</span>
+                {c.metaResult ? (
+                  <span className="small" style={{ display: "block", paddingLeft: 14, fontWeight: 400 }}>
+                    Resultado (Meta): <b>{fmt.int(c.metaResult.value)}</b> {c.metaResult.label.toLowerCase()}
+                    {c.metaResult.cost ? ` · ${fmt.money(c.metaResult.cost)} cada` : ""}
+                  </span>
+                ) : null}
               </span>
               <Nums m={c.metrics} />
             </summary>
